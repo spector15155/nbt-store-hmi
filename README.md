@@ -8,5 +8,16 @@ Build this revision as the `hmi` submodule of [nbt-core](https://github.com/spec
 From the Core checkout run `make ui-preview` with QNX 6.5 and Python 3.
 The integration tests are in tests/test_ui_hmi.py and tests/test_reader_spawn.py.
 
-For the first preview use the matching signed Android release kit for installation.
-The Store archive is protected by the native installer. It cannot be installed by a generic third-party package.
+## Signed Store package
+
+In Android 0.4.0-beta.2 or newer open **Core and Store versions**, select **iDrive Store**
+and choose the offline build or a GitHub preview. Local files open via **Open .nbtpkg**.
+The app verifies the system signature and presents the selected version before installation.
+Use ENET for independent Store installation. Bluetooth Store transfer still needs the
+installed Core to recognize the Store archive. Ordinary plugins cannot write the Store paths.
+
+Publish the Store package from the Core build checkout with
+`python tools/system_packages.py nbt-store-hmi PATH_TO_STORE_ASSETS dist/store`.
+The input has store, manual, recovery, store-install, store-lifecycle and store-unload
+directories. Core binaries are not inputs. Attach nbt-store-hmi.nbtpkg to a release
+whose numeric version matches the signed HMI version.
