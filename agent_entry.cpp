@@ -7,12 +7,17 @@
 #include "agent_start.hpp"
 
 namespace {
-// The HMI owns this App just like Store. Only its configured factory starts
-// the agent. Loading the library for discovery has no side effects.
+// This module is installed only for explicit Core autostart. Some HMI builds
+// load the module without constructing the headless PluginApp. Both paths
+// check the private opt-in. The child checks enrollment and the service lease.
+bool launched=false;
+__attribute__((constructor)) void moduleLoaded(){
+    launched=npmagent::startEnabledAgent();
+}
 bmw::PluginApp* create(bmw::IDispatcher& dispatcher,const char* name,
                        const bmw::Bundle& parameters,const bmw::Bundle& config) try {
     // The enabled service does not depend on RHMI model construction.
-    npmagent::startEnabledAgent();
+    if(!launched)launched=npmagent::startEnabledAgent();
     void* memory=::operator new(sizeof(bmw::PluginApp));
     memset(memory,0,sizeof(bmw::PluginApp));
     try {
