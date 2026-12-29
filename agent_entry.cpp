@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 #include "framework.hpp"
 #include <stdint.h>
+#include <new>
 #include <string.h>
 #include <signal.h>
 #include "agent_start.hpp"
@@ -10,11 +11,15 @@ namespace {
 // the agent. Loading the library for discovery has no side effects.
 bmw::PluginApp* create(bmw::IDispatcher& dispatcher,const char* name,
                        const bmw::Bundle& parameters,const bmw::Bundle& config) try {
-    bmw::PluginApp* app=new bmw::PluginApp(dispatcher,
+    // The enabled service does not depend on RHMI model construction.
+    npmagent::startEnabledAgent();
+    void* memory=::operator new(sizeof(bmw::PluginApp));
+    memset(memory,0,sizeof(bmw::PluginApp));
+    try {
+    return new(memory) bmw::PluginApp(dispatcher,
         bmw::BasicString<char>(name?name:"NpmManagerAgent"),1,0,
         bmw::RHMI_INTERFACE_VERSION_1,parameters,config);
-    npmagent::startEnabledAgent();
-    return app;
+    } catch (...) { ::operator delete(memory); return 0; }
 } catch (...) { return 0; }
 
 void destroy(void* object) try {

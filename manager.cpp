@@ -69,6 +69,7 @@ void listMessage(text::Id label,const std::string& detail=std::string()){
 }
 unsigned selected=0,rowSlots[npm::uicatalog::MaxRows];
 bool catalogReady=false,listVisible=false,detailVisible=false;
+uint64_t lastCatalog=0;
 bool refreshRequested=false,readerRetried=false;
 const char* const dirtyCatalog="/dev/shmem/nbtpm-catalog-dirty";
 pid_t controlChild=0;bool controlPending=false,controlEnable=false,controlAutostart=false;unsigned controlIndex=0;uint64_t controlDeadline=0;
@@ -137,6 +138,13 @@ void render(const npm::uicatalog::Catalog& value){
     const bool hadDetail=catalogReady && selected<catalog.rows.size();
     npm::uicatalog::Row previous;
     if(hadDetail)previous=catalog.rows[selected];
+    lastCatalog=monotonic();
+    bool changed=!catalogReady || value.omitted!=catalog.omitted || value.rows.size()!=catalog.rows.size();
+    for(size_t i=0;!changed && i<value.rows.size();++i){
+        const npm::uicatalog::Row& a=catalog.rows[i];const npm::uicatalog::Row& b=value.rows[i];
+        changed=a.id!=b.id || a.version!=b.version || a.source!=b.source || a.enabled!=b.enabled || a.autostart!=b.autostart || a.kind!=b.kind;
+    }
+    if(!changed)return;
     catalog=value;catalogReady=true;renderList();
     if(!hadDetail)return;
     lastControlText=text::None;
@@ -272,7 +280,7 @@ void poll(void*) try {
         if(failed || (!listVisible && !detailVisible)){polling=false;return;}
         if(refreshRequested || access(dirtyCatalog,F_OK)==0)refresh();
     }
-    app->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);
+    app->post(reinterpret_cast<bmw::Runnable*>(&runner), readerPending || controlPending ? 125 : 750);
 } catch (...) { callbackFailed(); }
 bool adopt(void*,const bmw::Parcel& parcel) try {
     if(!app || !catalogReady || failed || controlPending || controlChild>0 || selected>=catalog.rows.size() || catalog.rows[selected].kind!=0)return false;
@@ -317,7 +325,8 @@ bool focused(void* state,const bmw::Parcel& p) try {
     *static_cast<bool*>(state)=on;
     if(on && !visible && app && !failed && !readerPending){
         readerRetried=false;
-        refreshRequested=true;
+        const uint64_t now=monotonic();
+        refreshRequested=refreshRequested || !catalogReady || !lastCatalog || now<lastCatalog || now-lastCatalog>30000000000ULL;
         if(!polling){polling=true;app->post(reinterpret_cast<bmw::Runnable*>(&runner),100);}
     }
     return true;
@@ -340,7 +349,7 @@ bool init(bmw::PluginApp* self) try {
     polling = true;
     listMessage(text::None);
     if (!refresh()) { polling = false; return true; }
-    self->post(reinterpret_cast<bmw::Runnable*>(&runner), 750);return true;
+    self->post(reinterpret_cast<bmw::Runnable*>(&runner), readerPending || controlPending ? 125 : 750);return true;
 } catch (...) { callbackFailed(); return false; }
 void finalize(bmw::PluginApp* self) try { polling = false;finishReader(); app = NULL; self->onFinalize(); }
 catch (...) { callbackFailed(); }
