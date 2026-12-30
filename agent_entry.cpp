@@ -2,6 +2,7 @@
 #include "framework.hpp"
 #include <stdint.h>
 #include <new>
+#include <dlfcn.h>
 #include <string.h>
 #include <signal.h>
 #include <pthread.h>
@@ -38,18 +39,52 @@ void endBoot(){
 }
 void* methods[36];
 bmw::PluginApp* active=0;
-bool refresh(void* context,const bmw::Parcel&) try {
-    static_cast<bmw::PluginApp*>(context)->updateModel(14,npmagent::running()?"Bluetooth agent running":"Bluetooth agent stopped");
+void* callbacks[5];
+struct Runner {void** table;} runner;
+bool queued=false,visible=false;
+int pending=0,ticks=0;
+void noop(void*){}
+void update(){
+    bool on=npmagent::running();
+    if((pending==1 && on) || (pending==-1 && !on))pending=0;
+    unsigned text=on?56004:56005;
+    if(pending)text=ticks>0?(pending==1?56006:56007):(pending==1?56008:56009);
+    active->updateModel(14,bmw::TextID(text));
+    if(visible && !queued && runner.table){
+        queued=true;active->post(reinterpret_cast<bmw::Runnable*>(&runner),pending && ticks>0?250:1000);
+    }
+}
+void tick(void*) try {
+    queued=false;
+    if(!visible || !active)return;
+    if(ticks>0)--ticks;
+    update();
+} catch(...){}
+bool refresh(void*,const bmw::Parcel& parcel) try {
+    parcel.readBool(visible);
+    if(visible){if(!ticks)pending=0;update();}
     return true;
 } catch(...){return false;}
-bool start(void* context,const bmw::Parcel& parcel) try {
-    if(npmagent::running())return refresh(context,parcel);
-    bool ok=npmagent::startEnabledAgent(true);
-    static_cast<bmw::PluginApp*>(context)->updateModel(14,ok?"Start requested":"Cannot start Core");
-    return ok;
+bool change(bool enable) try {
+    if(pending && ticks>0)return true;
+    pending=0;
+    if(npmagent::running()!=enable){
+        pending=enable?1:-1;
+        ticks=(enable?npmagent::startEnabledAgent(true):npmagent::stopAgent())?40:0;
+    }
+    update();return true;
 } catch(...){return false;}
+bool start(void*,const bmw::Parcel&){return change(true);}
+bool stop(void*,const bmw::Parcel&){return change(false);}
 bool init(bmw::PluginApp* app) try {
     if(!app->onInit())return false;
+    void** table=(void**)dlsym(RTLD_DEFAULT,"_ZTVN3bmw8RunnableE");
+    if(table){
+        memcpy(callbacks,table,sizeof callbacks);
+        callbacks[2]=(void*)&noop;callbacks[3]=(void*)&noop;callbacks[4]=(void*)&tick;
+        runner.table=callbacks+2;
+    }
+    bmw::ActionDelegate off={app,&stop};app->addHandler(131,off);
     bmw::ActionDelegate action={app,&start};app->addHandler(130,action);
     bmw::ActionDelegate focus={app,&refresh};app->addHandler(10,1,focus);
     return true;
@@ -74,7 +109,7 @@ bmw::PluginApp* create(bmw::IDispatcher& dispatcher,const char* name,
 
 void destroy(void* object) try {
     if(!object || object!=active)return;
-    endBoot();active=0;
+    endBoot();active=0;visible=queued=false;pending=ticks=0;
     void** methods=*reinterpret_cast<void***>(object);
     reinterpret_cast<void(*)(void*)>(methods[1])(object);
 } catch (...) {}
